@@ -46,9 +46,49 @@ fmt: format
 lint:  ## Check code style
 	terraform fmt -check -recursive
 
+# make test is a stub until the module has tests: terraform init -backend=false and terraform validate, no AWS.
+# The module needs aliased aws providers (aws.cicd, aws.tfstates) that only a caller configures, so terraform
+# validate can't check it as a root module. It validates the module as a caller uses it: from a throwaway root, in a
+# temporary directory, that passes it those providers and its required inputs. validate configures no provider.
+define VALIDATE_ROOT
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+  }
+}
+
+provider "aws" {}
+
+provider "aws" {
+  alias = "cicd"
+}
+
+provider "aws" {
+  alias = "tfstates"
+}
+
+module "ci_cd" {
+  source = "$(CURDIR)"
+  providers = {
+    aws          = aws
+    aws.cicd     = aws.cicd
+    aws.tfstates = aws.tfstates
+  }
+  gh_org       = "infrahouse"
+  gh_repo      = "terraform-aws-ci-cd"
+  state_bucket = "validate-only"
+}
+endef
+export VALIDATE_ROOT
+
 .PHONY: test
-test:  ## Run tests on the module
-	pytest -xvvs tests/
+test:  ## Validate the module, no AWS: terraform init -backend=false and validate, from a root passing its providers
+	root=$$(mktemp -d) && trap 'rm -rf "$$root"' EXIT && \
+		printf '%s\n' "$$VALIDATE_ROOT" > "$$root/main.tf" && \
+		terraform -chdir="$$root" init -backend=false -input=false && \
+		terraform -chdir="$$root" validate
 
 .PHONY: test-keep
 test-keep:  ## Run tests and keep resources
